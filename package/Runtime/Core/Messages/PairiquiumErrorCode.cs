@@ -33,6 +33,9 @@ namespace Pairiquium.Messages
         PartyMemberAttributeMissing,
         PartyChanged,
         PartyInviteeUnavailable,
-        PartyInviteNotFound
+        PartyInviteNotFound,
+        PartyMemberOffline,
+        TenantClosed,
+        PartySkillSpreadTooWide
     }
 }

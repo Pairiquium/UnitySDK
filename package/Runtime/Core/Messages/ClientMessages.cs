@@ -77,6 +77,33 @@ namespace Pairiquium.Messages
     {
         [JsonProperty("action")]
         public string Action => "create_party";
+
+        /// <summary>Omitted for a legacy party, so the frame stays exactly <c>{"action":"create_party"}</c>.</summary>
+        [JsonProperty("payload", NullValueHandling = NullValueHandling.Ignore)]
+        public CreatePartyPayload Payload { get; }
+
+        public CreatePartyMessage(bool persistent = false)
+        {
+            Payload = persistent ? new CreatePartyPayload(true) : null;
+        }
+    }
+
+    public sealed class CreatePartyPayload
+    {
+        [JsonProperty("persistent")]
+        public bool Persistent { get; }
+
+        public CreatePartyPayload(bool persistent)
+        {
+            Persistent = persistent;
+        }
+    }
+
+    /// <summary>Takes a persistent party back on a new connection (no payload).</summary>
+    public sealed class ResumePartyMessage
+    {
+        [JsonProperty("action")]
+        public string Action => "resume_party";
     }
 
     public sealed class LeavePartyMessage

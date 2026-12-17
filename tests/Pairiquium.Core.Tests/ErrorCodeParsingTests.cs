@@ -15,6 +15,9 @@ namespace Pairiquium.Core.Tests
         [TestCase(ErrorCodes.StalePong, PairiquiumErrorCode.StalePong)]
         [TestCase(ErrorCodes.InvalidMessage, PairiquiumErrorCode.InvalidMessage)]
         [TestCase(ErrorCodes.InternalError, PairiquiumErrorCode.InternalError)]
+        [TestCase(ErrorCodes.PartyMemberOffline, PairiquiumErrorCode.PartyMemberOffline)]
+        [TestCase(ErrorCodes.TenantClosed, PairiquiumErrorCode.TenantClosed)]
+        [TestCase(ErrorCodes.PartySkillSpreadTooWide, PairiquiumErrorCode.PartySkillSpreadTooWide)]
         public void Parse_KnownCode_MapsToMatchingEnumValue(string code, PairiquiumErrorCode expected)
         {
             Assert.That(ErrorCodes.Parse(code), Is.EqualTo(expected));
