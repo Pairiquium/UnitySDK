@@ -24,6 +24,9 @@ namespace Pairiquium.Core.Tests.Fakes
 
         public bool IsDisposed { get; private set; }
 
+        /// <summary>When set, CloseAsync never completes on its own (only when cancelled).</summary>
+        public bool HangOnClose { get; set; }
+
         public TransportState State { get; private set; } = TransportState.None;
 
         public Task ConnectAsync(Uri uri, CancellationToken cancellationToken)
@@ -53,6 +56,11 @@ namespace Pairiquium.Core.Tests.Fakes
 
         public Task CloseAsync(CancellationToken cancellationToken)
         {
+            if (HangOnClose)
+            {
+                return Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
             State = TransportState.Closed;
             EnqueueClose();
             return Task.CompletedTask;

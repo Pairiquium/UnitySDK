@@ -40,12 +40,20 @@ namespace Pairiquium
         // ends, so an ERROR that rejects the search can be told apart from one about something else.
         private bool _beginSearchPending;
 
+        // True from sending resume_party until the server answers (PARTY_UPDATE, PARTY_LEFT or an
+        // ERROR), so a successful resume can reset the reconnect backoff and a NOT_IN_PARTY
+        // (the party expired) can end the resume loop.
+        private bool _resumePending;
+
         public MatchmakingConnectionState State { get; private set; } = MatchmakingConnectionState.Idle;
 
         /// <summary>
         /// The party this connection is in, as of the last <c>PARTY_UPDATE</c>; null when not in
-        /// one. Cleared when the connection is lost: the server removes a disconnected player from
-        /// their party, so rejoin with the join code (or a new invite) after reconnecting.
+        /// one. A legacy party is cleared when the connection is lost (the server removes a
+        /// disconnected player), so rejoin with the join code. A persistent party
+        /// (<see cref="PartyState.Persistent"/>) is kept across a drop or <see cref="CloseAsync"/>
+        /// and after a match closes the socket: the server still holds it, so use
+        /// <see cref="ResumePartyAsync"/> to return to it. Cleared by <c>PARTY_LEFT</c>.
         /// </summary>
         public PartyState Party { get; private set; }
 
@@ -133,9 +141,13 @@ namespace Pairiquium
         /// Connects without searching, so a party can be formed first: after this, use
         /// <see cref="CreatePartyAsync"/> / <see cref="JoinPartyAsync"/>, then
         /// <see cref="BeginSearchAsync"/> on the same connection (the party leader's call queues the
-        /// whole party). Unlike a search, this connection is not reconnected if it drops: the server
-        /// removes a disconnected player from their party, so there is nothing to resume. The state
-        /// becomes <see cref="MatchmakingConnectionState.Closed"/>; call this again to start over.
+        /// whole party). Unlike a search, this connection is not reconnected if it drops while you
+        /// are in a legacy party or in no party: the server removes a disconnected player from a
+        /// legacy party, so there is nothing to resume, and the state becomes
+        /// <see cref="MatchmakingConnectionState.Closed"/>; call this again to start over. A
+        /// persistent party is the exception: the SDK reconnects and resumes it (see
+        /// <see cref="ResumePartyAsync"/>). This call clears <see cref="Party"/>; to return to a
+        /// persistent party use <see cref="ResumePartyAsync"/> instead.
         /// </summary>
         /// <param name="preferredRegion">
         /// Optional region to lock the ticket to. Everyone in a party must hold tickets for the
@@ -151,6 +163,7 @@ namespace Pairiquium
             _currentPreferredRegion = preferredRegion;
             _reconnectAttempts = 0;
             _beginSearchPending = false;
+            _resumePending = false;
 
             _lifetimeCts?.Cancel();
             _lifetimeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -179,9 +192,114 @@ namespace Pairiquium
         // connection (see ConnectAsync) and throws InvalidOperationException otherwise. The result
         // arrives as PartyUpdated / PartyLeft / ErrorReceived, not as a return value. ---
 
-        /// <summary>Creates a party with you as leader; the <c>PARTY_UPDATE</c> carries the join code.</summary>
+        /// <summary>Creates a legacy party with you as leader; the <c>PARTY_UPDATE</c> carries the join code.</summary>
         public Task CreatePartyAsync(CancellationToken cancellationToken = default) =>
             SendAsync(new CreatePartyMessage(), cancellationToken);
+
+        /// <summary>
+        /// Creates a party with you as leader. With <paramref name="persistent"/> the party outlives
+        /// its members' connections: a dropped member stays in it, marked offline, for up to 24
+        /// hours of inactivity, and returns with <see cref="ResumePartyAsync"/>.
+        /// </summary>
+        public Task CreatePartyAsync(bool persistent, CancellationToken cancellationToken = default) =>
+            SendAsync(new CreatePartyMessage(persistent), cancellationToken);
+
+        /// <summary>
+        /// Takes back your persistent party on this connection. If there is no open connection it
+        /// first connects with a fresh ticket (as <see cref="ConnectAsync"/> does, keeping
+        /// <see cref="Party"/>), then sends <c>resume_party</c>; the answer is a
+        /// <see cref="PartyUpdated"/> (or <c>NOT_IN_PARTY</c> through <see cref="ErrorReceived"/> if
+        /// the party has expired, which also clears <see cref="Party"/>). Resuming does not restart
+        /// a search: call <see cref="BeginSearchAsync"/> again. If your old connection is still
+        /// open it receives <see cref="PartyLeft"/>. Use this after a match (the SDK closes a
+        /// persistent party's connection when a match is found) and on relaunch.
+        /// </summary>
+        /// <param name="preferredRegion">
+        /// Optional region to lock the ticket to; it must be the party's region, as for
+        /// <see cref="ConnectAsync"/>. Reused for every automatic reconnect.
+        /// </param>
+        /// <exception cref="Exception">
+        /// Thrown when the ticket can't be fetched or the connection can't be opened.
+        /// </exception>
+        public async Task ResumePartyAsync(string preferredRegion = null, CancellationToken cancellationToken = default)
+        {
+            _cancelRequested = false;
+
+            IWebSocketTransport open = _transport;
+            if (open != null && open.State == TransportState.Open)
+            {
+                // The connection becomes a lobby connection (resume_party cancels any solo search
+                // server-side), and the region is remembered for later automatic reconnects.
+                _currentGameMode = null;
+                if (preferredRegion != null)
+                {
+                    _currentPreferredRegion = preferredRegion;
+                }
+
+                _lobbyConnection = true;
+                _resumePending = true;
+                try
+                {
+                    await SendAsync(new ResumePartyMessage(), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    _resumePending = false;
+                    throw;
+                }
+
+                return;
+            }
+
+            _currentGameMode = null;
+            _currentPreferredRegion = preferredRegion;
+            _reconnectAttempts = 0;
+            _beginSearchPending = false;
+
+            _lifetimeCts?.Cancel();
+            _lifetimeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            try
+            {
+                await ConnectAndResumeAsync(_lifetimeCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                SetState(MatchmakingConnectionState.Closed);
+                throw;
+            }
+        }
+
+        // Opens a fresh connection and sends resume_party on it, keeping Party. Throws if the
+        // ticket or handshake fails; the caller decides whether that is retried.
+        private async Task ConnectAndResumeAsync(CancellationToken cancellationToken)
+        {
+            SetState(MatchmakingConnectionState.Connecting);
+            DiscardTransport();
+            _lobbyConnection = false;
+            _beginSearchPending = false;
+
+            IWebSocketTransport transport = await OpenTransportAsync(cancellationToken).ConfigureAwait(false);
+            _lobbyConnection = true;
+            SetState(MatchmakingConnectionState.Connected);
+            _ = ReceiveLoopAsync(transport, cancellationToken);
+
+            _resumePending = true;
+            try
+            {
+                await SendAsync(new ResumePartyMessage(), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                _resumePending = false;
+                if (IsCurrent(transport))
+                {
+                    DiscardTransport();
+                }
+
+                throw;
+            }
+        }
 
         /// <summary>Joins the party with this join code.</summary>
         public Task JoinPartyAsync(string code, CancellationToken cancellationToken = default)
@@ -245,7 +363,14 @@ namespace Pairiquium
             StopHeartbeat();
             _beginSearchPending = false;
             _lobbyConnection = false;
-            Party = null;
+            _resumePending = false;
+
+            // The server keeps a persistent party after its member's connection closes, so keep
+            // the reference to resume it; a legacy party is gone with the connection.
+            if (Party?.Persistent != true)
+            {
+                Party = null;
+            }
 
             IWebSocketTransport transport = _transport;
             if (transport != null)
@@ -388,7 +513,7 @@ namespace Pairiquium
                     break;
 
                 case MatchFoundMessage matchFound:
-                    HandleMatchFound(matchFound);
+                    await HandleMatchFoundAsync(matchFound).ConfigureAwait(false);
                     break;
 
                 case PingMessage ping:
@@ -409,7 +534,10 @@ namespace Pairiquium
                     break;
 
                 case PartyLeftMessage left:
+                    // Left, kicked, or taken over by a resume elsewhere: the party is no longer
+                    // ours, so there is nothing to resume or reconnect for.
                     Party = null;
+                    _resumePending = false;
                     LeaveSearching();
                     PartyLeft?.Invoke(left.Data);
                     break;
@@ -448,13 +576,69 @@ namespace Pairiquium
         // The search is finished. Without this, the connection closing later (an idle timeout,
         // say) would look like an unexpected drop and reconnect, sending begin_search again and
         // queueing a player who was just matched.
-        private void HandleMatchFound(MatchFoundMessage matchFound)
+        private Task HandleMatchFoundAsync(MatchFoundMessage matchFound)
         {
             _cancelRequested = true;
             _beginSearchPending = false;
             StopHeartbeat();
+
+            // A persistent party outlives its sockets (the server never closes them), so don't
+            // keep one open for the whole match: close it and keep Party. The game calls
+            // ResumePartyAsync when it is over. Anyone else keeps today's behaviour.
+            IWebSocketTransport transport = _transport;
+            if (Party?.Persistent == true && transport != null)
+            {
+                _lobbyConnection = false;
+                _resumePending = false;
+                SetState(MatchmakingConnectionState.Closed);
+
+                // Detach the socket synchronously before raising MatchFound, so a handler that
+                // calls ResumePartyAsync straight away reconnects instead of sending on a dying
+                // socket, and so the close it triggers is not mistaken for a dropped connection.
+                // The close itself is bounded and runs in the background: a stalled close can
+                // never delay or swallow the MatchFound notification.
+                if (IsCurrent(transport))
+                {
+                    StopHeartbeat();
+                    _transport = null;
+                }
+
+                _ = CloseDetachedTransportAsync(transport);
+
+                MatchFound?.Invoke(matchFound.Data?.Metadata);
+                return Task.CompletedTask;
+            }
+
             SetState(RestState());
             MatchFound?.Invoke(matchFound.Data?.Metadata);
+            return Task.CompletedTask;
+        }
+
+        private const int DetachedCloseTimeoutMs = 3000;
+
+        private static async Task CloseDetachedTransportAsync(IWebSocketTransport transport)
+        {
+            try
+            {
+                using (var cts = new CancellationTokenSource(DetachedCloseTimeoutMs))
+                {
+                    await transport.CloseAsync(cts.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                // Already gone, or the close timed out; the socket is finished with either way.
+            }
+            finally
+            {
+                try
+                {
+                    transport.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+            }
         }
 
         private void HandleSearchStarted(SearchStartedMessage started)
@@ -475,6 +659,20 @@ namespace Pairiquium
         {
             bool terminal = ErrorCodes.IsTerminal(error.Data?.Code);
             ErrorReceived?.Invoke(error.Data, terminal);
+
+            if (_resumePending)
+            {
+                // Any error while a resume is outstanding answers it; it must not linger and be
+                // mistaken for the answer to a later message.
+                _resumePending = false;
+                if (error.Data?.Code == ErrorCodes.NotInParty)
+                {
+                    // resume_party found no party (it expired, or was deleted): there is nothing
+                    // to resume, so stop treating this connection as a persistent party's.
+                    Party = null;
+                    return;
+                }
+            }
 
             if (terminal)
             {
@@ -505,6 +703,8 @@ namespace Pairiquium
                 case ErrorCodes.PartyTooLarge:
                 case ErrorCodes.PartyMemberAttributeMissing:
                 case ErrorCodes.PartyChanged:
+                case ErrorCodes.PartyMemberOffline:
+                case ErrorCodes.PartySkillSpreadTooWide:
                     return true;
                 default:
                     return false;
@@ -516,6 +716,14 @@ namespace Pairiquium
             if (party == null)
             {
                 return;
+            }
+
+            // The server answered resume_party: the connection is good, so a later drop starts
+            // backoff from scratch.
+            if (_resumePending)
+            {
+                _resumePending = false;
+                _reconnectAttempts = 0;
             }
 
             bool wasInParty = Party != null;
@@ -571,9 +779,14 @@ namespace Pairiquium
                 }
             }
 
-            // A party doesn't survive a dropped connection (the server removes the player), and a
-            // connection that wasn't searching has nothing to resume: don't reconnect either.
-            if (Party != null || (_lobbyConnection && State != MatchmakingConnectionState.Searching))
+            // A persistent party survives a dropped connection (the member goes offline), so keep
+            // it and come back with resume_party, with the same backoff as a search.
+            bool resumeParty = Party?.Persistent == true;
+
+            // A legacy party doesn't survive a dropped connection (the server removes the player),
+            // and a connection that wasn't searching has nothing to resume: don't reconnect either.
+            if (!resumeParty
+                && (Party != null || (_lobbyConnection && State != MatchmakingConnectionState.Searching)))
             {
                 Party = null;
                 _lobbyConnection = false;
@@ -617,6 +830,27 @@ namespace Pairiquium
 
             try
             {
+                if (resumeParty)
+                {
+                    // A fresh ticket, then resume_party. The server cancelled any search when the
+                    // member dropped and does not restart it, so we come back as Connected.
+                    try
+                    {
+                        await ConnectAndResumeAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorReceived?.Invoke(ErrorData.Create(ErrorCodes.ConnectionFailed, ex.Message), false);
+                        await HandleUnexpectedCloseAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return;
+                }
+
                 // PROTOCOL.md section 7: reconnect with a fresh ticket, resend begin_search for the
                 // same game mode. Within ~30s of the drop, the server resumes the held search.
                 await ConnectAndSearchAsync(cancellationToken).ConfigureAwait(false);

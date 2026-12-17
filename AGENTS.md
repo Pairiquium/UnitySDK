@@ -37,7 +37,11 @@ ArenaDuel/           Completes the loop: matchmaking -> real webhook handoff -> 
                                            Mirrors BasicMatchmaking's shape. Also hosts a
                                            username gate (ArenaUsernamePanel) and the party panel
                                            (ArenaPartyPanel) - both uGUI built in code so the
-                                           scene needed no edits. ArenaTicketProvider carries the
+                                           scene needed no edits. The panel creates regular parties;
+                                           SDK 1.3.0 also supports persistent parties (opt in with
+                                           CreatePartyAsync(persistent: true), resume with
+                                           ResumePartyAsync; see README.md "Persistent parties").
+                                           ArenaTicketProvider carries the
                                            chosen username through to Backend~ as the userId
                                            (instead of a random one), which is both how a client
                                            tells if it's the party leader and what a friend types

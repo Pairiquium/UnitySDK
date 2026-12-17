@@ -12,6 +12,8 @@ namespace Pairiquium.Messages
         public const string TokenQuotaExceeded = "TOKEN_QUOTA_EXCEEDED";
         public const string WaitlistAccessDenied = "WAITLIST_ACCESS_DENIED";
         public const string PlayerAttributeRequired = "PLAYER_ATTRIBUTE_REQUIRED";
+        /// <summary>The tenant is closed. Terminal: the server closes the connection.</summary>
+        public const string TenantClosed = "TENANT_CLOSED";
 
         public const string GameModeNotFound = "GAME_MODE_NOT_FOUND";
         public const string GameModeDisabled = "GAME_MODE_DISABLED";
@@ -34,6 +36,11 @@ namespace Pairiquium.Messages
         public const string PartyTooLarge = "PARTY_TOO_LARGE";
         public const string PartyMemberAttributeMissing = "PARTY_MEMBER_ATTRIBUTE_MISSING";
         public const string PartyChanged = "PARTY_CHANGED";
+
+        /// <summary>A persistent party member is offline, so <c>begin_search</c> was refused. Non-terminal: wait for them to resume or kick them.</summary>
+        public const string PartyMemberOffline = "PARTY_MEMBER_OFFLINE";
+        /// <summary>The party's skill spread is too wide to match, so <c>begin_search</c> was refused. Non-terminal.</summary>
+        public const string PartySkillSpreadTooWide = "PARTY_SKILL_SPREAD_TOO_WIDE";
         public const string PartyInviteeUnavailable = "PARTY_INVITEE_UNAVAILABLE";
         public const string PartyInviteNotFound = "PARTY_INVITE_NOT_FOUND";
 
@@ -53,11 +60,12 @@ namespace Pairiquium.Messages
             BillingAccessDenied,
             TokenQuotaExceeded,
             WaitlistAccessDenied,
+            TenantClosed,
             PlayerAttributeRequired
         };
 
         /// <summary>
-        /// True for the four codes the server treats as terminal (it closes the connection after
+        /// True for the five codes the server treats as terminal (it closes the connection after
         /// sending them; the SDK must not auto-reconnect). Unknown codes are treated as
         /// non-terminal, per the spec's "treat unknown codes as non-terminal unless the connection
         /// closes" rule.
@@ -77,6 +85,8 @@ namespace Pairiquium.Messages
                 case BillingAccessDenied: return PairiquiumErrorCode.BillingAccessDenied;
                 case TokenQuotaExceeded: return PairiquiumErrorCode.TokenQuotaExceeded;
                 case WaitlistAccessDenied: return PairiquiumErrorCode.WaitlistAccessDenied;
+                case TenantClosed: return PairiquiumErrorCode.TenantClosed;
+                case PartySkillSpreadTooWide: return PairiquiumErrorCode.PartySkillSpreadTooWide;
                 case PlayerAttributeRequired: return PairiquiumErrorCode.PlayerAttributeRequired;
                 case GameModeNotFound: return PairiquiumErrorCode.GameModeNotFound;
                 case GameModeDisabled: return PairiquiumErrorCode.GameModeDisabled;
@@ -95,6 +105,7 @@ namespace Pairiquium.Messages
                 case PartyTooLarge: return PairiquiumErrorCode.PartyTooLarge;
                 case PartyMemberAttributeMissing: return PairiquiumErrorCode.PartyMemberAttributeMissing;
                 case PartyChanged: return PairiquiumErrorCode.PartyChanged;
+                case PartyMemberOffline: return PairiquiumErrorCode.PartyMemberOffline;
                 case PartyInviteeUnavailable: return PairiquiumErrorCode.PartyInviteeUnavailable;
                 case PartyInviteNotFound: return PairiquiumErrorCode.PartyInviteNotFound;
                 case ConnectionFailed: return PairiquiumErrorCode.ConnectionFailed;

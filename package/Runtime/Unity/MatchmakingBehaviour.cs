@@ -134,6 +134,12 @@ namespace Pairiquium.Unity
 
         public Task CreatePartyAsync() => RequireClient().CreatePartyAsync();
 
+        /// <summary>Creates a party; with <paramref name="persistent"/> it survives dropped connections (see <see cref="MatchmakingClient.CreatePartyAsync(bool, System.Threading.CancellationToken)"/>).</summary>
+        public Task CreatePartyAsync(bool persistent) => RequireClient().CreatePartyAsync(persistent);
+
+        /// <summary>Returns to your persistent party on a new connection; see <see cref="MatchmakingClient.ResumePartyAsync"/>.</summary>
+        public Task ResumePartyAsync(string preferredRegion = null) => RequireClient().ResumePartyAsync(preferredRegion);
+
         public Task JoinPartyAsync(string code) => RequireClient().JoinPartyAsync(code);
 
         public Task LeavePartyAsync() => RequireClient().LeavePartyAsync();

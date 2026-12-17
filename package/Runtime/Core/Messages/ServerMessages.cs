@@ -103,6 +103,14 @@ namespace Pairiquium.Messages
         [JsonProperty("leaderUserId")]
         public string LeaderUserId { get; private set; }
 
+        /// <summary>
+        /// True for a party created with <c>persistent: true</c>: it outlives its members'
+        /// connections (offline members stay in it) and is resumed with <c>resume_party</c>.
+        /// False when absent, as sent for a legacy party.
+        /// </summary>
+        [JsonProperty("persistent")]
+        public bool Persistent { get; private set; }
+
         [JsonProperty("members")]
         public IList<PartyMember> Members { get; private set; } = new List<PartyMember>();
 
@@ -134,6 +142,14 @@ namespace Pairiquium.Messages
     {
         [JsonProperty("userId")]
         public string UserId { get; private set; }
+
+        /// <summary>
+        /// False while this member has no live connection (persistent parties only); offline
+        /// members block the leader's <c>begin_search</c> (<c>PARTY_MEMBER_OFFLINE</c>) until they
+        /// resume or are kicked. Treated as true when the server doesn't send it.
+        /// </summary>
+        [JsonProperty("online")]
+        public bool Online { get; private set; } = true;
     }
 
     public enum PartyStatus

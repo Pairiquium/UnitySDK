@@ -5,6 +5,32 @@ All notable changes to this package are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - Unreleased
+
+### Added
+
+- **Persistent parties.** `CreatePartyAsync(persistent: true)` creates a party that outlives its
+  members' connections: a dropped member stays in it, shown offline, for up to 24 hours of
+  inactivity. New `ResumePartyAsync(preferredRegion)` (on `MatchmakingClient` and
+  `MatchmakingBehaviour`) reconnects with a fresh ticket when needed and sends `resume_party`.
+- `PartyState.Persistent` and `PartyMember.Online` (treated as true when the server omits it).
+- `PARTY_MEMBER_OFFLINE` error (`ErrorCodes.PartyMemberOffline`,
+  `PairiquiumErrorCode.PartyMemberOffline`): the leader's search was refused because a member is
+  offline. Non-terminal; the client returns to `Connected` and nothing is queued.
+- `PARTY_SKILL_SPREAD_TOO_WIDE` (non-terminal; a refused search returns the client to `Connected`)
+  and `TENANT_CLOSED` (terminal; the server closes the connection, no auto-reconnect), with
+  matching `ErrorCodes` constants and `PairiquiumErrorCode` values.
+
+### Changed
+
+- For a persistent party only; legacy and solo behaviour is unchanged:
+  - When a match is found the SDK closes the WebSocket (state `Closed`, `Party` kept) instead of
+    holding it open through the match. Call `ResumePartyAsync` when the game ends.
+  - A dropped connection keeps `Party`, reconnects with the usual backoff and sends
+    `resume_party` automatically. Resuming does not restart a search: call `BeginSearchAsync` again.
+  - `CloseAsync` keeps the `Party` reference. `PARTY_LEFT` still clears it. A `NOT_IN_PARTY`
+    answer to `resume_party` clears it too (the party expired or was deleted).
+
 ## [1.2.0] - 2026-10-14
 
 ### Added

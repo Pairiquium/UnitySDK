@@ -14,6 +14,7 @@ namespace Pairiquium.Core.Tests
         [TestCase(ErrorCodes.BillingAccessDenied)]
         [TestCase(ErrorCodes.TokenQuotaExceeded)]
         [TestCase(ErrorCodes.WaitlistAccessDenied)]
+        [TestCase(ErrorCodes.TenantClosed)]
         [TestCase(ErrorCodes.PlayerAttributeRequired)]
         public async Task TerminalError_FaultsAndDoesNotReconnect(string code)
         {
@@ -39,6 +40,7 @@ namespace Pairiquium.Core.Tests
         [TestCase(ErrorCodes.GameModeDisabled)]
         [TestCase(ErrorCodes.InvalidMessage)]
         [TestCase(ErrorCodes.InternalError)]
+        [TestCase(ErrorCodes.PartySkillSpreadTooWide)]
         public async Task NonTerminalError_SurfacesEventWithoutReconnecting(string code)
         {
             using var harness = new TestHarness();

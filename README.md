@@ -42,7 +42,7 @@ Or add the scoped registry manually in `Packages/manifest.json`:
     }
   ],
   "dependencies": {
-    "com.pairiquium.sdk": "1.2.0"
+    "com.pairiquium.sdk": "1.3.0"
   }
 }
 ```
@@ -54,7 +54,7 @@ Or add the scoped registry manually in `Packages/manifest.json`:
 Window → Package Manager → `+` → "Add package from git URL":
 
 ```
-https://github.com/Pairiquium/UnitySDK.git?path=/package#v1.2.0
+https://github.com/Pairiquium/UnitySDK.git?path=/package#v1.3.0
 ```
 
 Requires Unity 2021.3 LTS or newer. Pulls in `com.unity.nuget.newtonsoft-json` as a dependency.
@@ -118,9 +118,29 @@ Things to know:
 - Everyone in a party needs a ticket for the **same region**: pass the same `preferredRegion` to `ConnectAsync`.
 - Members don't call `BeginSearchAsync`. They get `OnSearchStarted`, and the SDK heartbeats for them.
 - Creating or joining a party cancels a search you had running alone.
-- If a member leaves, is kicked or disconnects mid-search, the search is cancelled for everyone (`OnPartySearchCancelled`). A disconnected player is removed from the party and must rejoin after reconnecting; the SDK does not reconnect a `ConnectAsync` connection for you.
-- After a match the party returns to its lobby on the same connection, ready to search again.
+- If a member leaves, is kicked or disconnects mid-search, the search is cancelled for everyone (`OnPartySearchCancelled`). In a regular party a disconnected player is removed and must rejoin after reconnecting; the SDK does not reconnect a `ConnectAsync` connection for you. (Persistent parties differ, see below.)
+- After a match a regular party returns to its lobby on the same connection, ready to search again.
 - Party errors (`NOT_PARTY_LEADER`, `PARTY_TOO_LARGE`, ...) arrive on `OnError` and never close the connection.
+
+### Persistent parties
+
+A persistent party survives dropped connections and lets you close the WebSocket while a match is played. Opt in when you create it:
+
+```csharp
+await _matchmaking.CreatePartyAsync(persistent: true);   // party.Persistent is true; members have .Online
+
+// ... a match is found: the SDK closes the socket for you (state Closed) and keeps _matchmaking.Party.
+// When the game ends, come back to the same party on a fresh connection:
+await _matchmaking.ResumePartyAsync();                   // same preferredRegion rule as ConnectAsync
+// -> OnPartyUpdated with the party back in its lobby; the leader can BeginSearchAsync again
+```
+
+- A member who drops stays in the party as offline (`member.Online == false`) for up to 24 hours of party inactivity. While anyone is offline the leader's `BeginSearchAsync` is refused with `PARTY_MEMBER_OFFLINE` (non-terminal; the state returns to `Connected`) until they resume or the leader kicks them.
+- If the connection drops unexpectedly, the SDK reconnects with its usual backoff and resumes the party for you. A search that was running is cancelled and is **not** restarted: call `BeginSearchAsync` again. An expired or deleted party surfaces as `NOT_IN_PARTY` on `OnError` and `Party` becomes null.
+- `ResumePartyAsync` from a second device or connection takes the party over: the old connection gets `OnPartyLeft`.
+- `CloseAsync` keeps `Party`; `OnPartyLeft` (leaving, being kicked, a takeover) clears it.
+- `ConnectAsync` clears `Party`. To return to a persistent party use `ResumePartyAsync`.
+- Known server limit: a member disconnecting in the instant between a match being made and the party returning to its lobby can cancel the party's search, with a possibly misleading cancel notification. Closing the socket on `MATCH_FOUND` is how this SDK avoids holding it open, so treat a match you already received as authoritative: a cancel notification that arrives after `MATCH_FOUND` should be ignored. `Party` is a snapshot (its `PartyStatus` may still read `Searching`) until `PartyUpdated` fires after `ResumePartyAsync`.
 
 ## What `MATCH_FOUND` does and doesn't tell you
 

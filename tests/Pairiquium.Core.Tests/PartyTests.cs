@@ -238,6 +238,7 @@ namespace Pairiquium.Core.Tests
         [TestCase("NOT_PARTY_LEADER")]
         [TestCase("PARTY_TOO_LARGE")]
         [TestCase("SEARCH_START_FAILED")]
+        [TestCase("PARTY_MEMBER_OFFLINE")]
         public async Task ErrorRejectingTheSearch_LeavesSearching(string code)
         {
             using var harness = await ConnectedAsync();
